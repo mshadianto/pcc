@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# Build
+dist/
+build/
+*.egg-info/
+
+# Env files (NEVER commit!)
+.env
+.env.local
+.env.production
+backend/.env
+
+# Secrets
+backend/secrets/
+*.pem
+*.key
+id_ed25519*
+id_rsa*
+
+# Logs
+*.log
+logs/
+
+# Docker volumes
+pcc-postgres-data/
+pcc-redis-data/
+pcc-waha-data/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Claude Code local guide (not for the repo)
+CLAUDE.md
+.claude/settings.local.json

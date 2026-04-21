@@ -1,0 +1,137 @@
+# ═══════════════════════════════════════════════════════════════
+#  PROJECT COMMAND CENTER - Docker Compose
+#  Deploy target: VPS SumoPod 43.157.213.14 (warmindo/aaPanel)
+# ═══════════════════════════════════════════════════════════════
+version: "3.9"
+
+networks:
+  pcc-net:
+    driver: bridge
+
+volumes:
+  pcc-postgres-data:
+  pcc-redis-data:
+  pcc-waha-data:
+
+services:
+  # ───────────────────────────────────
+  # PostgreSQL (kalau self-hosted, bisa juga pakai Supabase external)
+  # ───────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: pcc-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pcc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+      POSTGRES_DB: pcc
+    volumes:
+      - pcc-postgres-data:/var/lib/postgresql/data
+      - ./backend/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    ports:
+      - "127.0.0.1:5433:5432"   # expose hanya ke localhost (aman dari aaPanel)
+    networks:
+      - pcc-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pcc -d pcc"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ───────────────────────────────────
+  # Redis (cache + task queue)
+  # ───────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: pcc-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - pcc-redis-data:/data
+    networks:
+      - pcc-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ───────────────────────────────────
+  # WAHA - WhatsApp HTTP API Gateway
+  # Docs: https://waha.devlike.pro
+  # ───────────────────────────────────
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: pcc-waha
+    restart: unless-stopped
+    environment:
+      WHATSAPP_HOOK_URL: http://backend:8800/webhooks/whatsapp
+      WHATSAPP_HOOK_EVENTS: message
+      WHATSAPP_API_KEY: ${WAHA_API_KEY:-change_me_waha_api_key_32chars}
+      WAHA_PRINT_QR: "true"
+      WAHA_LOG_LEVEL: info
+    volumes:
+      - pcc-waha-data:/app/.sessions
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - pcc-net
+
+  # ───────────────────────────────────
+  # PCC Backend API
+  # ───────────────────────────────────
+  backend:
+    build: ./backend
+    container_name: pcc-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      waha:
+        condition: service_started
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://pcc:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/pcc
+      REDIS_URL: redis://redis:6379/0
+      WAHA_URL: http://waha:3000
+    volumes:
+      - ./backend/secrets:/app/secrets:ro   # SSH keys ditaruh disini
+    ports:
+      - "127.0.0.1:8800:8800"
+    networks:
+      - pcc-net
+
+  # ───────────────────────────────────
+  # Frontend (static, served dari nginx)
+  # ───────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: pcc-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8801:80"
+    networks:
+      - pcc-net
+
+  # ───────────────────────────────────
+  # Caddy reverse proxy (optional - alternatif aaPanel nginx)
+  # Kalau Bapak pakai aaPanel untuk SSL, comment section ini
+  # ───────────────────────────────────
+  # caddy:
+  #   image: caddy:2-alpine
+  #   container_name: pcc-caddy
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #     - caddy-config:/config
+  #   networks:
+  #     - pcc-net
